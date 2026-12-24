@@ -70,7 +70,7 @@ The "Steam (separate accounts)" entry opens Big Picture for each player. Games w
 
 To add another account, create a profile under **Profiles**, pick it for a player, and sign in when Steam opens.
 
-To open PartyDeck from Steam or Big Picture, add its executable with **Games > Add a Non-Steam Game to My Library**. Big Picture comes back when you exit.
+To open PartyDeck from Steam or Big Picture, use **Games > Add a Non-Steam Game to My Library** and browse to the AppImage, or to `PartyDeck.sh` if you built it yourself. Big Picture comes back when you exit.
 
 ### Exiting
 Hold **Ctrl+Alt+Q** on any keyboard, or **Start+Select** on any controller, for 2 seconds to close every instance.
