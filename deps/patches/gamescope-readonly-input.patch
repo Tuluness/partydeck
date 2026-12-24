@@ -1,0 +1,14 @@
+diff --git a/src/LibInputHandler.cpp b/src/LibInputHandler.cpp
+index c9fec2a..69ec8b5 100644
+--- a/src/LibInputHandler.cpp
++++ b/src/LibInputHandler.cpp
+@@ -38,6 +38,9 @@ namespace gamescope
+         {
+ 	        if (g_libinputSelectedDevices.size() > 0) {
+ 	            int dev_fd = open( pszPath, nFlags );
++	            // Reading and grabbing only need read access, which may be all we have
++	            if (dev_fd == -1 && errno == EACCES)
++	                dev_fd = open( pszPath, (nFlags & ~O_ACCMODE) | O_RDONLY );
+ 	            
+ 	            if (dev_fd == -1) {
+ 	                log_input_stealer.errorf( "Failed to open device: %s", pszPath);

@@ -81,8 +81,22 @@ macro_rules! build_println {
     };
 }
 
-#[allow(dead_code, unused)]
+#[allow(dead_code)]
 fn apply_patches(deps_dir: &std::path::Path) {
+    let patch = deps_dir.join("patches/gamescope-readonly-input.patch");
+    let git_apply = |args: &[&str]| {
+        std::process::Command::new("git")
+            .arg("apply")
+            .args(args)
+            .arg(&patch)
+            .current_dir(deps_dir.join("gamescope"))
+            .status()
+            .is_ok_and(|s| s.success())
+    };
+    // If it can be reversed, an earlier build already applied it
+    if !git_apply(&["--check", "--reverse"]) {
+        assert!(git_apply(&[]), "failed to apply {}", patch.display());
+    }
 }
 
 fn main() {
@@ -141,6 +155,8 @@ fn build_gamescope(deps_dir: &Path, target_dir: &PathBuf) {
             .arg("-Dbenchmark=disabled")
             .arg("-Denable_tests=false")
             .arg("--auto-features=enabled")
+            // Newer libinput adds enum values this wlroots doesn't handle
+            .arg("-Dwlroots:werror=false")
             .env("CC", "gcc")
             .env("CXX", "g++")
             .current_dir(&gamescope_dir)
