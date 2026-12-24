@@ -70,6 +70,8 @@ The "Steam (separate accounts)" entry opens Big Picture for each player. Games w
 
 To add another account, create a profile under **Profiles**, pick it for a player, and sign in when Steam opens.
 
+To keep a profile's games on another drive, sign in to its Steam once, close it, then use **Profiles > Add game storage** and pick the drive. Each profile gets its own folder there (`PartyDeck/<profile>`), because two Steams can't safely share one. Steam then asks which drive to use when you install a game.
+
 To open PartyDeck from Steam or Big Picture, use **Games > Add a Non-Steam Game to My Library** and browse to the AppImage, or to `PartyDeck.sh` if you built it yourself. Big Picture comes back when you exit.
 
 ### Exiting

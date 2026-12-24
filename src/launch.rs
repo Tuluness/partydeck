@@ -37,7 +37,7 @@ fn host_bwrap() -> Option<PathBuf> {
 }
 
 /// Processes of the Steam client running in this home folder.
-fn steam_pids(home: &Path) -> Vec<String> {
+pub fn steam_pids(home: &Path) -> Vec<String> {
     let home_var = format!("HOME={}", home.display());
     std::fs::read_dir("/proc")
         .into_iter()

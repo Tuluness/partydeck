@@ -103,14 +103,37 @@ impl PartyApp {
             .auto_shrink(false)
             .show(ui, |ui| {
                 for profile in &self.profiles {
-                    if ui.selectable_value(&mut 0, 1, profile).clicked() {
-                        if let Err(_) = std::process::Command::new("xdg-open")
-                            .arg(PATH_PARTY.join("profiles").join(profile))
-                            .status()
-                        {
-                            msg("Error", "Couldn't open profile directory!");
+                    ui.horizontal(|ui| {
+                        if ui.selectable_value(&mut 0, 1, profile).clicked() {
+                            if let Err(_) = std::process::Command::new("xdg-open")
+                                .arg(PATH_PARTY.join("profiles").join(profile))
+                                .status()
+                            {
+                                msg("Error", "Couldn't open profile directory!");
+                            }
+                        };
+                        // The main Steam manages its own storage
+                        if steam_home(profile) == *PATH_HOME {
+                            return;
                         }
-                    };
+                        let storage_btn = ui.small_button("Add game storage").on_hover_ui(|ui| {
+                            ui.label("Pick a drive or folder where this profile's Steam can install games.");
+                            for library in steam_libraries(profile) {
+                                ui.label(format!("• {library}"));
+                            }
+                        });
+                        if storage_btn.clicked()
+                            && let Ok(location) = dir_dialog()
+                        {
+                            match add_steam_library(profile, &location) {
+                                Ok(library) => msg(
+                                    "Storage added",
+                                    &format!("{profile} can now install games to {}. Steam asks which drive to use when installing.", library.display()),
+                                ),
+                                Err(err) => msg("Couldn't add storage", &format!("{err}")),
+                            }
+                        }
+                    });
                 }
             });
         if ui.button("New").clicked() {

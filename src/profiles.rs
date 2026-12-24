@@ -1,7 +1,7 @@
 use std::error::Error;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-use crate::{handler::Handler, paths::*, util::copy_dir_recursive};
+use crate::{handler::Handler, launch::steam_pids, paths::*, util::copy_dir_recursive};
 
 // Makes a folder and sets up Goldberg Steam Emu profile for Steam games
 pub fn create_profile(name: &str) -> Result<(), std::io::Error> {
@@ -121,6 +121,56 @@ pub fn suggest_steam_profile(profiles: &[String], used: &[String]) -> Option<Str
         .find(|name| is_main(name) && steam_account(name).is_some())
         .or_else(|| profiles.iter().filter(free).find(|name| !is_main(name)))
         .cloned()
+}
+
+/// Folders a profile's Steam client installs games to, starting with its own.
+pub fn steam_libraries(profname: &str) -> Vec<String> {
+    let config = steam_home(profname).join(".local/share/Steam/config/libraryfolders.vdf");
+    std::fs::read_to_string(config)
+        .unwrap_or_default()
+        .lines()
+        .filter(|l| l.trim_start().starts_with("\"path\""))
+        .filter_map(|l| l.split('"').nth(3).map(str::to_string))
+        .collect()
+}
+
+/// Lets a profile's Steam client install games to a drive or folder. Each profile gets a
+/// folder of its own in there, as Steam clients can't safely share one.
+pub fn add_steam_library(profname: &str, location: &Path) -> Result<PathBuf, Box<dyn Error>> {
+    let home = steam_home(profname);
+    let libraries = steam_libraries(profname);
+    if libraries.is_empty() {
+        return Err("Start Steam with this profile and sign in first.".into());
+    }
+    if !steam_pids(&home).is_empty() {
+        return Err("Steam is running for this profile. Close it first.".into());
+    }
+
+    let library = location.join("PartyDeck").join(profname);
+    let path = library.to_str().filter(|p| !p.contains(['"', '\\'])).ok_or("Unsupported folder name.")?;
+    if libraries.iter().any(|l| l == path) {
+        return Err("This profile already stores games there.".into());
+    }
+    std::fs::create_dir_all(library.join("steamapps"))
+        .map_err(|e| format!("Can't write to {}: {e}", location.display()))?;
+    // Proton and the Steam runtimes need symlinks, which exFAT and FAT32 don't have
+    let link = library.join(".symlink_test");
+    let _ = std::fs::remove_file(&link);
+    std::os::unix::fs::symlink("steamapps", &link)
+        .map_err(|_| "This drive's format can't hold Steam games on Linux. Use ext4, btrfs or similar.")?;
+    std::fs::remove_file(&link)?;
+
+    let entry = format!("\t\"{}\"\n\t{{\n\t\t\"path\"\t\t\"{path}\"\n\t}}\n", libraries.len());
+    for file in ["config/libraryfolders.vdf", "steamapps/libraryfolders.vdf"] {
+        let file = home.join(".local/share/Steam").join(file);
+        let Ok(mut contents) = std::fs::read_to_string(&file) else {
+            continue;
+        };
+        let end = contents.rfind('}').ok_or("Steam's list of storage folders is damaged.")?;
+        contents.insert_str(end, &entry);
+        std::fs::write(file, contents)?;
+    }
+    Ok(library)
 }
 
 fn name_is_guest(name: &str) -> bool {
