@@ -1,5 +1,7 @@
+use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::Arc;
 
 use crate::app::{PartyConfig, PadFilterType};
 use crate::handler::*;
@@ -63,6 +65,28 @@ fn check_steam_profiles(instances: &[Instance]) -> Result<(), Box<dyn std::error
     Ok(())
 }
 
+/// Steam clients look for each other on this local port. If one of them owned it, the
+/// others would connect to that client instead of their own, and their controllers would
+/// stop working. Holding it makes every client fall back to a port of its own.
+/// The port is released when the returned listener is dropped.
+fn hold_steam_port() -> Result<Arc<TcpListener>, Box<dyn std::error::Error>> {
+    let listener = TcpListener::bind("127.0.0.1:57343")
+        .map_err(|_| "Steam is already running. Exit Steam completely, then try again.")?;
+    listener.set_nonblocking(true)?;
+    let listener = Arc::new(listener);
+
+    // Close connections as they come in so clients don't wait on them
+    let weak = Arc::downgrade(&listener);
+    std::thread::spawn(move || {
+        while let Some(listener) = weak.upgrade() {
+            while listener.accept().is_ok() {}
+            drop(listener);
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+    });
+    Ok(listener)
+}
+
 pub fn setup_profiles(
     h: &Handler,
     instances: &Vec<Instance>,
@@ -92,6 +116,11 @@ pub fn launch_game(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let new_cmds = launch_cmds(h, input_devices, instances, cfg)?;
     print_launch_cmds(&new_cmds);
+
+    let _steam_port = match h.steam_client {
+        true => Some(hold_steam_port()?),
+        false => None,
+    };
 
     if cfg.enable_kwin_script {
         let script = match cfg.vertical_two_player {
@@ -362,6 +391,7 @@ pub fn launch_cmds(
         if h.steam_client {
             // Steam names its shared memory by user ID, so instances would collide
             cmd.args(["--tmpfs", "/dev/shm"]);
+            cmd.arg("--unshare-ipc");
             // Steam Input's virtual pads would be visible to every instance
             cmd.args(["--bind", "/dev/null", "/dev/uinput"]);
             // Make Steam follow the profile's HOME
