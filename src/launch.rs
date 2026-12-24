@@ -8,7 +8,7 @@ use crate::handler::*;
 use crate::input::*;
 use crate::instance::*;
 use crate::paths::*;
-use crate::profiles::{create_profile, create_profile_gamesave};
+use crate::profiles::{create_profile, create_profile_gamesave, steam_account, steam_home};
 use crate::util::*;
 
 /// Legacy /dev/input/jsN nodes belonging to the same physical device as an evdev node.
@@ -36,13 +36,6 @@ fn host_bwrap() -> Option<PathBuf> {
         .find(|p| p.is_file())
 }
 
-/// Home folder a profile's Steam client runs in. A `steam_home` link in the profile
-/// lets it use an existing Steam install instead of its own.
-fn steam_home(profname: &str) -> PathBuf {
-    let path_prof = PATH_PARTY.join("profiles").join(profname);
-    std::fs::canonicalize(path_prof.join("steam_home")).unwrap_or_else(|_| path_prof.join("home"))
-}
-
 /// Processes of the Steam client running in this home folder.
 fn steam_pids(home: &Path) -> Vec<String> {
     let home_var = format!("HOME={}", home.display());
@@ -59,19 +52,72 @@ fn steam_pids(home: &Path) -> Vec<String> {
         .collect()
 }
 
+/// Closes the user's own Steam while PartyDeck runs Steam clients, since a Steam install can
+/// only be open once and it would also read the controllers. Reopens it when dropped.
+struct MainSteamClosed;
+impl MainSteamClosed {
+    fn close() -> Result<Option<Self>, Box<dyn std::error::Error>> {
+        let pids = steam_pids(&PATH_HOME);
+        if pids.is_empty() {
+            return Ok(None);
+        }
+        println!("[partydeck] Closing the main Steam client...");
+        terminate(&pids);
+        let closed = Self;
+        if !Self::wait_until_closed() {
+            std::mem::forget(closed);
+            return Err("Your main Steam didn't close. Exit it, then try again.".into());
+        }
+        Ok(Some(closed))
+    }
+
+    fn wait_until_closed() -> bool {
+        let start = Instant::now();
+        while !steam_pids(&PATH_HOME).is_empty() {
+            if start.elapsed().as_secs() >= 30 {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        true
+    }
+}
+impl Drop for MainSteamClosed {
+    fn drop(&mut self) {
+        Self::wait_until_closed();
+        println!("[partydeck] Reopening the main Steam client...");
+        let mut cmd = detached_command("/usr/bin/steam", &[]);
+        if opened_from_steam() {
+            cmd.arg("steam://open/bigpicture");
+        }
+        // Returns once Steam has started, so it's safe for PartyDeck to exit after this
+        if let Err(err) = cmd.status() {
+            println!("[partydeck] Error reopening Steam: {err}");
+        }
+    }
+}
+
 /// Real Steam clients need a saved profile each, with no Steam already running in it.
 fn check_steam_profiles(instances: &[Instance]) -> Result<(), Box<dyn std::error::Error>> {
     let mut homes = Vec::new();
+    let mut accounts = Vec::new();
     for instance in instances {
         let Some(name) = &instance.profile else {
             return Err("Guests can't use real Steam accounts. Pick a saved profile for every player.".into());
         };
         let home = steam_home(name);
-        if !steam_pids(&home).is_empty() {
+        // The user's own Steam gets closed for them when launching
+        if home != *PATH_HOME && !steam_pids(&home).is_empty() {
             return Err(format!("Steam is already running for profile {name}. Close it first.").into());
         }
         if homes.contains(&home) {
             return Err(format!("Profile {name} shares a Steam login with another player. Pick a different profile for each.").into());
+        }
+        if let Some(account) = steam_account(name) {
+            if accounts.contains(&account) {
+                return Err(format!("Profile {name} is signed in to the same Steam account as another player. Pick a different profile for each.").into());
+            }
+            accounts.push(account);
         }
         homes.push(home);
     }
@@ -165,6 +211,11 @@ pub fn launch_game(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let new_cmds = launch_cmds(h, input_devices, instances, cfg)?;
     print_launch_cmds(&new_cmds);
+
+    let _main_steam = match h.steam_client {
+        true => MainSteamClosed::close()?,
+        false => None,
+    };
 
     if cfg.enable_kwin_script {
         let script = match cfg.vertical_two_player {

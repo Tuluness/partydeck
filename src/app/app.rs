@@ -246,6 +246,19 @@ impl PartyApp {
     }
 
     /// Steps an instance's profile through Guest and then each saved profile, wrapping around.
+    /// Profile a new player starts with. Real Steam accounts need one, so suggest it there.
+    fn suggested_profile(&self) -> Option<String> {
+        let handler = match &self.handler_exclusive {
+            Some(h) => h,
+            None => cur_handler!(self),
+        };
+        if !handler.steam_client {
+            return None;
+        }
+        let used: Vec<String> = self.instances.iter().filter_map(|i| i.profile.clone()).collect();
+        suggest_steam_profile(&self.profiles, &used)
+    }
+
     fn cycle_profile(&mut self, inst: usize, forward: bool) {
         let choices: Vec<Option<String>> = std::iter::once(None)
             .chain(self.profiles.iter().cloned().map(Some))
@@ -345,10 +358,11 @@ impl PartyApp {
                             }
                         }
                         None => {
+                            let profile = self.suggested_profile();
                             self.instances.push(Instance {
                                 devices: vec![i],
                                 profname: String::new(),
-                                profile: None,
+                                profile,
                                 monitor: 0,
                                 width: 0,
                                 height: 0,
@@ -553,6 +567,10 @@ impl PartyApp {
                 if let Err(err) = clear_tmp() {
                     println!("[partydeck] Error removing tmp directory: {}", err);
                     msg("Failed removing tmp directory", &format!("{err}"));
+                }
+                // Big Picture is back by now, and this window would still react to controllers
+                if handler.steam_client && opened_from_steam() {
+                    std::process::exit(0);
                 }
             },
         );

@@ -73,6 +73,56 @@ pub fn create_profile_gamesave(name: &str, h: &Handler) -> Result<(), Box<dyn Er
     Ok(())
 }
 
+/// Profile linked to the user's own Steam install
+pub const MAIN_STEAM_PROFILE: &str = "My Steam";
+
+/// Adds a profile for the user's own Steam. Only done once, so it stays gone if deleted.
+pub fn create_main_steam_profile() -> Result<(), std::io::Error> {
+    let marker = PATH_PARTY.join(".main_steam_seeded");
+    if marker.exists() || !PATH_HOME.join(".steam/registry.vdf").exists() {
+        return Ok(());
+    }
+    if !scan_profiles().iter().any(|name| steam_home(name) == *PATH_HOME) {
+        create_profile(MAIN_STEAM_PROFILE)?;
+        let link = PATH_PARTY.join("profiles").join(MAIN_STEAM_PROFILE).join("steam_home");
+        if !link.exists() {
+            std::os::unix::fs::symlink(&*PATH_HOME, link)?;
+        }
+    }
+    std::fs::write(marker, "")
+}
+
+/// Home folder a profile's Steam client runs in. A `steam_home` link in the profile
+/// lets it use an existing Steam install instead of its own.
+pub fn steam_home(profname: &str) -> PathBuf {
+    let path_prof = PATH_PARTY.join("profiles").join(profname);
+    std::fs::canonicalize(path_prof.join("steam_home")).unwrap_or_else(|_| path_prof.join("home"))
+}
+
+/// Account a profile's Steam client signs in to by itself, if any.
+pub fn steam_account(profname: &str) -> Option<String> {
+    let registry = std::fs::read_to_string(steam_home(profname).join(".steam/registry.vdf")).ok()?;
+    let line = registry.lines().find(|l| l.contains("\"AutoLoginUser\""))?;
+    let account = line.split('"').nth(3)?;
+    (!account.is_empty()).then(|| account.to_string())
+}
+
+/// Profile to suggest for a new player using real Steam accounts: the user's own Steam if
+/// it's signed in, then the first one with an account nobody else is using.
+pub fn suggest_steam_profile(profiles: &[String], used: &[String]) -> Option<String> {
+    let used_accounts: Vec<String> = used.iter().filter_map(|name| steam_account(name)).collect();
+    let free = |name: &&String| {
+        !used.contains(name) && steam_account(name).is_none_or(|a| !used_accounts.contains(&a))
+    };
+    let is_main = |name: &&String| steam_home(name) == *PATH_HOME;
+    profiles
+        .iter()
+        .filter(free)
+        .find(|name| is_main(name) && steam_account(name).is_some())
+        .or_else(|| profiles.iter().filter(free).find(|name| !is_main(name)))
+        .cloned()
+}
+
 fn name_is_guest(name: &str) -> bool {
     return name.starts_with('.')
 }

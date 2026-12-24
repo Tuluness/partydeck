@@ -15,7 +15,7 @@ use crate::app::*;
 use crate::handler::Handler;
 use crate::monitor::{get_monitors_errorless, get_x11_dpi_scale};
 use crate::paths::PATH_PARTY;
-use crate::profiles::remove_guest_profiles;
+use crate::profiles::{create_main_steam_profile, remove_guest_profiles};
 use crate::util::*;
 
 use clap::Parser;
@@ -41,6 +41,27 @@ struct Cli {
     /// Launch PartyDeck inside of a KWin session
     #[arg(long)]
     kwin: bool,
+}
+
+/// When opened from Steam, continue in a separate process that survives that Steam being
+/// closed. This one stays around until it exits, so Steam shows PartyDeck as running.
+fn detach_from_steam() {
+    let in_gaming_mode = std::env::var("XDG_CURRENT_DESKTOP").is_ok_and(|d| d == "gamescope");
+    if std::env::var_os("SteamGameId").is_none() || opened_from_steam() || in_gaming_mode {
+        return;
+    }
+    let Some(exe) = std::env::var_os("APPIMAGE").or_else(|| Some(std::env::current_exe().ok()?.into()))
+    else {
+        return;
+    };
+    let status = detached_command(exe, &["--wait", "--setenv=PARTYDECK_OPENED_FROM_STEAM=1"])
+        .args(std::env::args_os().skip(1))
+        .status();
+    match status.map(|s| s.code()) {
+        // systemd-run itself failed, so carry on in this process
+        Ok(Some(1)) | Err(_) => println!("[partydeck] Could not detach from Steam"),
+        Ok(code) => std::process::exit(code.unwrap_or(0)),
+    }
 }
 
 /// Resolve a handler from CLI input: either a handler.json path, a handler directory, 
@@ -77,6 +98,7 @@ fn resolve_handler(spec: &str) -> Result<Handler, Box<dyn Error>> {
 
 fn main() -> eframe::Result {
     let cli = Cli::parse();
+    detach_from_steam();
 
     let monitors = get_monitors_errorless();
 
@@ -155,6 +177,10 @@ fn main() -> eframe::Result {
         std::fs::write(dir.join("handler.json"), include_str!("../res/steam_accounts_handler.json"))
             .expect("Failed to write Steam accounts handler");
         std::fs::write(steam_seeded, "").expect("Failed to write Steam accounts marker");
+    }
+
+    if let Err(err) = create_main_steam_profile() {
+        println!("[partydeck] Error creating a profile for the main Steam: {err}");
     }
 
     remove_guest_profiles().unwrap();

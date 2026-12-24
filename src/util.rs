@@ -10,6 +10,26 @@ use std::process::Command;
 use zip::ZipWriter;
 use zip::write::SimpleFileOptions;
 
+/// Whether this PartyDeck was opened from Steam.
+pub fn opened_from_steam() -> bool {
+    std::env::var_os("PARTYDECK_OPENED_FROM_STEAM").is_some()
+}
+
+/// Command that runs a program as its own service, so it isn't tied to this process or to
+/// the Steam that opened it, and doesn't inherit Steam's library overrides.
+pub fn detached_command(program: impl AsRef<std::ffi::OsStr>, options: &[&str]) -> Command {
+    let mut cmd = Command::new("systemd-run");
+    cmd.args(["--user", "--collect", "--quiet", "--service-type=exec"]);
+    for var in ["HOME", "DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "XDG_DATA_HOME", "XDG_ACTIVATION_TOKEN"] {
+        if std::env::var_os(var).is_some() {
+            cmd.arg(format!("--setenv={var}"));
+        }
+    }
+    cmd.env_remove("LD_LIBRARY_PATH").env_remove("LD_PRELOAD");
+    cmd.args(options).arg("--").arg(program);
+    cmd
+}
+
 pub fn msg(title: &str, contents: &str) {
     let _ = dialog::Message::new(contents).title(title).show();
 }
