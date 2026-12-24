@@ -52,6 +52,9 @@ pub struct Handler {
     #[serde(default)]
     pub use_mangohud: bool,
     pub use_goldberg: bool,
+    /// Launch a real Steam client per profile instead of the game's executable
+    #[serde(default)]
+    pub steam_client: bool,
     #[serde(default = "default_true")]
     pub ps_xinput: bool,
     pub steam_appid: Option<u32>,
@@ -85,6 +88,7 @@ impl Default for Handler {
 
             use_mangohud: false,
             use_goldberg: false,
+            steam_client: false,
             ps_xinput: true,
             steam_appid: None,
 
@@ -127,6 +131,32 @@ impl Handler {
         handler.args = args.to_string();
 
         handler
+    }
+
+    /// Launch-only copy of this handler that runs the real Steam client, going
+    /// straight into the game if a Steam App is set.
+    pub fn as_steam_client(&self) -> Self {
+        let mut args = "-gamepadui".to_string();
+        if let Some(appid) = self.steam_appid {
+            args.push_str(&format!(" -applaunch {appid}"));
+        }
+
+        Self {
+            name: self.name.clone(),
+            path_gameroot: "/usr/bin".to_string(),
+            exec: "steam".to_string(),
+            args,
+            steam_client: true,
+            use_mangohud: self.use_mangohud,
+            pause_between_starts: self.pause_between_starts,
+            overrides: ConfigOverrides {
+                // Each account needs its own HOME, and /usr/bin must not be overlaid
+                profile_unique_dirs: Some(true),
+                disable_mount_gamedirs: Some(true),
+                ..self.overrides.clone()
+            },
+            ..Self::default()
+        }
     }
 
     pub fn icon(&self) -> ImageSource<'_> {

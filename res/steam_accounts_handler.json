@@ -1,0 +1,15 @@
+{
+  "name": "Steam (separate accounts)",
+  "author": "",
+  "version": "",
+  "info": "Opens a real Steam client for each player. Each profile keeps its own Steam login and games. Pick a saved profile for every player; guests can't be used.",
+  "spec_ver": 3,
+  "path_gameroot": "/usr/bin",
+  "runtime": "",
+  "exec": "steam",
+  "args": "",
+  "env": "",
+  "use_goldberg": false,
+  "steam_client": true,
+  "game_null_paths": []
+}

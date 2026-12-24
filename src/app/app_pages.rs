@@ -201,8 +201,16 @@ impl PartyApp {
                     },
                 );
 
-            ui.checkbox(&mut h.use_goldberg, "Emulate Steam Client");
             ui.checkbox(&mut h.use_mangohud, "Enable MangoHud");
+        });
+
+        ui.horizontal(|ui| {
+            let mut mode = (h.use_goldberg, h.steam_client);
+            ui.label("Steam mode:");
+            ui.radio_value(&mut mode, (false, false), "None");
+            ui.radio_value(&mut mode, (true, false), "Emulated (Goldberg)");
+            ui.radio_value(&mut mode, (false, true), "Real Steam accounts");
+            (h.use_goldberg, h.steam_client) = mode;
         });
 
         h.steam_appid = match &self.installed_steamapps[selected_index] {

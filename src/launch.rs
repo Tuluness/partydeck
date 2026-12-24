@@ -34,6 +34,35 @@ fn host_bwrap() -> Option<PathBuf> {
         .find(|p| p.is_file())
 }
 
+/// Home folder a profile's Steam client runs in. A `steam_home` link in the profile
+/// lets it use an existing Steam install instead of its own.
+fn steam_home(profname: &str) -> PathBuf {
+    let path_prof = PATH_PARTY.join("profiles").join(profname);
+    std::fs::canonicalize(path_prof.join("steam_home")).unwrap_or_else(|_| path_prof.join("home"))
+}
+
+/// Real Steam clients need a saved profile each, with no Steam already running in it.
+fn check_steam_profiles(instances: &[Instance]) -> Result<(), Box<dyn std::error::Error>> {
+    let mut homes = Vec::new();
+    for instance in instances {
+        let Some(name) = &instance.profile else {
+            return Err("Guests can't use real Steam accounts. Pick a saved profile for every player.".into());
+        };
+        let home = steam_home(name);
+        let running = std::fs::read_to_string(home.join(".steam/steam.pid"))
+            .and_then(|pid| std::fs::read_to_string(format!("/proc/{}/comm", pid.trim())))
+            .is_ok_and(|comm| comm.trim() == "steam");
+        if running {
+            return Err(format!("Steam is already running for profile {name}. Close it first.").into());
+        }
+        if homes.contains(&home) {
+            return Err(format!("Profile {name} shares a Steam login with another player. Pick a different profile for each.").into());
+        }
+        homes.push(home);
+    }
+    Ok(())
+}
+
 pub fn setup_profiles(
     h: &Handler,
     instances: &Vec<Instance>,
@@ -106,6 +135,10 @@ pub fn launch_cmds(
     instances: &Vec<Instance>,
     cfg: &PartyConfig,
 ) -> Result<Vec<std::process::Command>, Box<dyn std::error::Error>> {
+    if h.steam_client {
+        check_steam_profiles(instances)?;
+    }
+
     let win = h.win();
     let exec = Path::new(&h.exec);
     let runtime = h.runtime.as_str();
@@ -220,6 +253,9 @@ pub fn launch_cmds(
             "-H",
             &instance.height.to_string(),
         ]);
+        if h.steam_client {
+            cmd.arg("-e");
+        }
         if cfg.gamescope_force_grab_cursor {
             cmd.arg("--force-grab-cursor");
         }
@@ -307,7 +343,10 @@ pub fn launch_cmds(
                 cmd.arg("--bind")
                     .args([&path_prof.join("windata"), &path_pfx_user]);
             } else {
-                let path_prof_home = path_prof.join("home");
+                let path_prof_home = match h.steam_client {
+                    true => steam_home(&instance.profname),
+                    false => path_prof.join("home"),
+                };
                 cmd.env("HOME", &path_prof_home);
                 // Also bind the Steam directory as the Steam runtimes look for HOME/.steam
                 if !runtime.is_empty() || h.steam_appid.is_some() {
@@ -317,6 +356,17 @@ pub fn launch_cmds(
                         &path_prof_home.join(".steam").to_string_lossy(),
                     ]);
                 }
+            }
+        }
+
+        if h.steam_client {
+            // Steam names its shared memory by user ID, so instances would collide
+            cmd.args(["--tmpfs", "/dev/shm"]);
+            // Steam Input's virtual pads would be visible to every instance
+            cmd.args(["--bind", "/dev/null", "/dev/uinput"]);
+            // Make Steam follow the profile's HOME
+            for var in ["XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME"] {
+                cmd.env_remove(var);
             }
         }
 

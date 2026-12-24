@@ -58,6 +58,20 @@ For any non-SteamOS distro, the universal AppImage is the recommended way to run
 ### Getting Started
 There are two ways to add games to PartyDeck: clicking the New button will allow you to create a handler from scratch, and the Import button lets you import a pre-made PartyDeck Handler package (.pd2 file). Pre-made handlers are made for certain games that don't work out-of-the-box or require mods or special configuration to work. Through the profiles menu, you can create profiles that store game save data persistently across sessions.
 
+### Steam Modes
+Each game has a **Steam mode**, set on its edit page:
+
+- **Emulated (Goldberg):** One copy of the game, no sign-ins, LAN play between instances.
+- **Real Steam accounts:** Opens a real Steam client for each player, so everyone uses their own account and can play online. Each account needs its own license for the game and installs its own copy. Handler mods, arguments and environment variables don't apply, since Steam launches the game.
+
+The "Steam (separate accounts)" entry opens Big Picture for each player. Games with a Steam App set launch directly. Every player needs a saved profile, and each profile keeps its own Steam login. This mode needs Steam installed at `/usr/bin/steam`.
+
+To have a profile use your existing Steam login and games, link it to your home folder, and close Steam before launching:
+
+```
+ln -s ~ ~/.local/share/partydeck/profiles/<name>/steam_home
+```
+
 ## Building
 
 You'll need a Rust toolchain with the 2024 Edition. For building the mouse/keyboard gamescope fork, you'll also need `meson` and `ninja` installed.
@@ -126,6 +140,7 @@ PartyDeck uses a few software layers to provide a console-like split-screen gami
 - MrGoldberg & Detanup01 for [Goldberg Steam Emu](https://github.com/Detanup01/gbe_fork/)
 - GloriousEggroll and the rest of the contributors for [UMU Launcher](https://github.com/Open-Wine-Components/umu-launcher)
 - Inspired by [Tau5's Coop-on-Linux](https://github.com/Tau5/Co-op-on-Linux) and [Syntrait's Splinux](https://github.com/Syntrait/splinux)
+- [DualScope](https://github.com/cnick1/DualScope) by NaviVani, WhopperJr13 and cnick1, for the idea of running one real Steam client per player
 - Talos91 and the rest of the Splitscreen.me team for [Nucleus Coop](https://github.com/SplitScreen-Me/splitscreenme-nucleus), and for helping with handler creation
 
 ## Disclaimer

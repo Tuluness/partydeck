@@ -496,6 +496,10 @@ impl PartyApp {
         } else {
             cur_handler!(self).to_owned()
         };
+        let handler = match handler.steam_client {
+            true => handler.as_steam_client(),
+            false => handler,
+        };
 
         let _ = save_cfg(&self.options);
 

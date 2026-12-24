@@ -147,6 +147,16 @@ fn main() -> eframe::Result {
         std::fs::write(PATH_PARTY.join("goldberg_data/steam_settings/auto_send_invite.txt"), "").expect("failed to create auto_send_invite.txt");
     }
 
+    // Only seeded once, so it stays gone if the user deletes it
+    let steam_seeded = PATH_PARTY.join(".steam_accounts_seeded");
+    if !steam_seeded.exists() {
+        let dir = PATH_PARTY.join("handlers/SteamAccounts");
+        std::fs::create_dir_all(&dir).expect("Failed to create Steam accounts handler");
+        std::fs::write(dir.join("handler.json"), include_str!("../res/steam_accounts_handler.json"))
+            .expect("Failed to write Steam accounts handler");
+        std::fs::write(steam_seeded, "").expect("Failed to write Steam accounts marker");
+    }
+
     remove_guest_profiles().unwrap();
     clear_tmp().unwrap();
 
