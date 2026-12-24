@@ -66,13 +66,16 @@ Each game has a **Steam mode**, set on its edit page:
 
 The "Steam (separate accounts)" entry opens Big Picture for each player. Games with a Steam App set launch directly. Every player needs a saved profile, and each profile keeps its own Steam login. This mode needs Steam installed at `/usr/bin/steam`.
 
-Exit your desktop Steam completely before launching. While it's open it also reads the controllers, and PartyDeck will refuse to start.
+Exit your desktop Steam completely before launching. While it's open it also reads the controllers.
 
 To have a profile use your existing Steam login and games, link it to your home folder:
 
 ```
 ln -s ~ ~/.local/share/partydeck/profiles/<name>/steam_home
 ```
+
+### Exiting
+Hold **Ctrl+Alt+Q** on any keyboard, or **Start+Select** on any controller, for 2 seconds to close every instance.
 
 ## Building
 

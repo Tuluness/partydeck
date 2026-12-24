@@ -1,7 +1,7 @@
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::sync::Arc;
+use std::process::{Child, Command};
+use std::time::{Duration, Instant};
 
 use crate::app::{PartyConfig, PadFilterType};
 use crate::handler::*;
@@ -43,6 +43,22 @@ fn steam_home(profname: &str) -> PathBuf {
     std::fs::canonicalize(path_prof.join("steam_home")).unwrap_or_else(|_| path_prof.join("home"))
 }
 
+/// Processes of the Steam client running in this home folder.
+fn steam_pids(home: &Path) -> Vec<String> {
+    let home_var = format!("HOME={}", home.display());
+    std::fs::read_dir("/proc")
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| std::fs::read_to_string(e.path().join("comm")).is_ok_and(|c| c.trim() == "steam"))
+        .filter(|e| {
+            std::fs::read(e.path().join("environ"))
+                .is_ok_and(|env| env.split(|b| *b == 0).any(|var| var == home_var.as_bytes()))
+        })
+        .filter_map(|e| e.file_name().into_string().ok())
+        .collect()
+}
+
 /// Real Steam clients need a saved profile each, with no Steam already running in it.
 fn check_steam_profiles(instances: &[Instance]) -> Result<(), Box<dyn std::error::Error>> {
     let mut homes = Vec::new();
@@ -51,10 +67,7 @@ fn check_steam_profiles(instances: &[Instance]) -> Result<(), Box<dyn std::error
             return Err("Guests can't use real Steam accounts. Pick a saved profile for every player.".into());
         };
         let home = steam_home(name);
-        let running = std::fs::read_to_string(home.join(".steam/steam.pid"))
-            .and_then(|pid| std::fs::read_to_string(format!("/proc/{}/comm", pid.trim())))
-            .is_ok_and(|comm| comm.trim() == "steam");
-        if running {
+        if !steam_pids(&home).is_empty() {
             return Err(format!("Steam is already running for profile {name}. Close it first.").into());
         }
         if homes.contains(&home) {
@@ -65,26 +78,62 @@ fn check_steam_profiles(instances: &[Instance]) -> Result<(), Box<dyn std::error
     Ok(())
 }
 
-/// Steam clients look for each other on this local port. If one of them owned it, the
-/// others would connect to that client instead of their own, and their controllers would
-/// stop working. Holding it makes every client fall back to a port of its own.
-/// The port is released when the returned listener is dropped.
-fn hold_steam_port() -> Result<Arc<TcpListener>, Box<dyn std::error::Error>> {
-    let listener = TcpListener::bind("127.0.0.1:57343")
-        .map_err(|_| "Steam is already running. Exit Steam completely, then try again.")?;
-    listener.set_nonblocking(true)?;
-    let listener = Arc::new(listener);
+/// A local address for each Steam client. By default they all use port 57343, so a second
+/// client, and any game it starts, would connect to the first one.
+fn steam_addresses(count: usize) -> Vec<String> {
+    (57351..=u16::MAX)
+        .filter(|port| TcpListener::bind(("127.0.0.1", *port)).is_ok())
+        .take(count)
+        .map(|port| format!("127.0.0.1:{port}"))
+        .collect()
+}
 
-    // Close connections as they come in so clients don't wait on them
-    let weak = Arc::downgrade(&listener);
-    std::thread::spawn(move || {
-        while let Some(listener) = weak.upgrade() {
-            while listener.accept().is_ok() {}
-            drop(listener);
-            std::thread::sleep(std::time::Duration::from_millis(100));
+fn terminate(pids: &[String]) {
+    if !pids.is_empty() {
+        let _ = Command::new("kill").arg("-TERM").args(pids).status();
+    }
+}
+
+/// Waits for every instance to close. Holding the exit shortcut closes them all: Steam
+/// clients are asked to exit first, and anything still open after that is stopped.
+fn wait_for_instances(
+    handles: &mut [Child],
+    steam_homes: &[PathBuf],
+    mut shortcut: ExitShortcut,
+) -> std::io::Result<()> {
+    let mut exit_time: Option<Instant> = None;
+    let mut stopped = false;
+    loop {
+        let mut open = Vec::new();
+        for handle in handles.iter_mut() {
+            if handle.try_wait()?.is_none() {
+                open.push(handle);
+            }
         }
-    });
-    Ok(listener)
+        if open.is_empty() {
+            return Ok(());
+        }
+
+        if let Some(time) = exit_time {
+            let grace = if steam_homes.is_empty() { 0 } else { 10 };
+            if !stopped && time.elapsed().as_secs() >= grace {
+                terminate(&open.iter().map(|h| h.id().to_string()).collect::<Vec<_>>());
+                stopped = true;
+            }
+            if time.elapsed().as_secs() >= grace + 5 {
+                for handle in open {
+                    handle.kill()?;
+                }
+            }
+        } else if shortcut.triggered() {
+            println!("[partydeck] Exit shortcut held, closing all instances...");
+            for home in steam_homes {
+                terminate(&steam_pids(home));
+            }
+            exit_time = Some(Instant::now());
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
 }
 
 pub fn setup_profiles(
@@ -117,11 +166,6 @@ pub fn launch_game(
     let new_cmds = launch_cmds(h, input_devices, instances, cfg)?;
     print_launch_cmds(&new_cmds);
 
-    let _steam_port = match h.steam_client {
-        true => Some(hold_steam_port()?),
-        false => None,
-    };
-
     if cfg.enable_kwin_script {
         let script = match cfg.vertical_two_player {
             true => "splitscreen_kwin_vertical.js",
@@ -151,9 +195,11 @@ pub fn launch_game(
         i += 1;
     }
 
-    for mut handle in handles {
-        handle.wait()?;
-    }
+    let steam_homes: Vec<PathBuf> = match h.steam_client {
+        true => instances.iter().map(|i| steam_home(&i.profname)).collect(),
+        false => Vec::new(),
+    };
+    wait_for_instances(&mut handles, &steam_homes, ExitShortcut::new(input_devices))?;
 
     Ok(())
 }
@@ -167,6 +213,7 @@ pub fn launch_cmds(
     if h.steam_client {
         check_steam_profiles(instances)?;
     }
+    let steam_addrs = steam_addresses(if h.steam_client { instances.len() } else { 0 });
 
     let win = h.win();
     let exec = Path::new(&h.exec);
@@ -398,6 +445,8 @@ pub fn launch_cmds(
             for var in ["XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME"] {
                 cmd.env_remove(var);
             }
+            // Tells games which Steam client is theirs
+            cmd.env("steam_master_ipc_name_override", &steam_addrs[i]);
         }
 
         for subpath in &h.game_null_paths {
@@ -499,6 +548,9 @@ pub fn launch_cmds(
 
 
         cmd.arg(&path_exec);
+        if h.steam_client {
+            cmd.args(["-master_ipc_name_override", &steam_addrs[i]]);
+        }
 
         let vars = [
             ("$PROFILE", instance.profname.clone()),

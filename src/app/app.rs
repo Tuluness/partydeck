@@ -518,7 +518,7 @@ impl PartyApp {
 
         self.cur_page = MenuPage::Home;
         self.spawn_task(
-            "Launching...\n\nDon't press any buttons or move any analog sticks or mice.",
+            "Launching...\n\nDon't press any buttons or move any analog sticks or mice.\n\nTo exit later, hold Ctrl+Alt+Q or Start+Select for 2 seconds.",
             move || {
                 sleep(std::time::Duration::from_secs_f32(1.5));
 

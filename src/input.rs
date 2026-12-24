@@ -1,6 +1,7 @@
 use crate::app::PadFilterType;
 
 use evdev::*;
+use std::time::{Duration, Instant};
 
 #[derive(Clone, PartialEq, Copy)]
 pub enum DeviceType {
@@ -136,6 +137,37 @@ impl InputDevice {
             }
         }
         btn
+    }
+}
+
+/// Watches for Ctrl+Alt+Q or Start+Select being held on any device. It reads which buttons
+/// are down instead of events, so it also sees keyboards gamescope has grabbed.
+pub struct ExitShortcut {
+    devs: Vec<Device>,
+    held_since: Option<Instant>,
+}
+impl ExitShortcut {
+    const HOLD_TIME: Duration = Duration::from_secs(2);
+
+    pub fn new(devices: &[DeviceInfo]) -> Self {
+        Self {
+            devs: devices.iter().filter_map(|d| Device::open(&d.path).ok()).collect(),
+            held_since: None,
+        }
+    }
+    pub fn triggered(&mut self) -> bool {
+        let held = self.devs.iter().filter_map(|d| d.get_key_state().ok()).any(|keys| {
+            let any = |a, b| keys.contains(a) || keys.contains(b);
+            (keys.contains(KeyCode::BTN_START) && keys.contains(KeyCode::BTN_SELECT))
+                || (keys.contains(KeyCode::KEY_Q)
+                    && any(KeyCode::KEY_LEFTCTRL, KeyCode::KEY_RIGHTCTRL)
+                    && any(KeyCode::KEY_LEFTALT, KeyCode::KEY_RIGHTALT))
+        });
+        if !held {
+            self.held_since = None;
+            return false;
+        }
+        self.held_since.get_or_insert_with(Instant::now).elapsed() >= Self::HOLD_TIME
     }
 }
 
